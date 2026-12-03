@@ -1,6 +1,6 @@
 # StockSender on Google Cloud
 
-The current dashboard runs as a private Cloud Run web service. One Cloud Scheduler job calls it every day at 9 a.m. and 4 p.m. America/Chicago. GitHub is optional; deploy these files directly. This bundle has no API keys and does not send standalone price alerts.
+The current dashboard runs as a private Cloud Run web service. Two Cloud Scheduler jobs call it every day at 9 a.m. and 2:30 p.m. America/Chicago. The afternoon slot is before the regular U.S. equities close, except on early-close days. The schedule still runs on weekends and holidays. GitHub is optional; deploy these files directly. This bundle has no API keys and does not send standalone price alerts.
 
 ## Local check
 
@@ -61,14 +61,24 @@ gcloud run deploy "$SERVICE" --source . --region="$REGION" \
 URL="$(gcloud run services describe "$SERVICE" --region="$REGION" --format='value(status.url)')"
 gcloud run services add-iam-policy-binding "$SERVICE" --region="$REGION" \
   --member="serviceAccount:$SCHEDULER" --role=roles/run.invoker
-gcloud scheduler jobs create http "$JOB" --location="$REGION" \
-  --schedule='0 9,16 * * *' --time-zone=America/Chicago \
-  --uri="$URL/send-dashboard" --http-method=POST \
-  --oidc-service-account-email="$SCHEDULER" --oidc-token-audience="$URL" \
-  --attempt-deadline=600s --max-retry-attempts=1 --max-retry-duration=120s
+for SLOT in morning afternoon; do
+  NAME="$JOB"; CRON="0 9 * * *"
+  if [ "$SLOT" = afternoon ]; then NAME="$JOB-afternoon"; CRON="30 14 * * *"; fi
+  ACTION=create
+  if gcloud scheduler jobs describe "$NAME" --location="$REGION" >/dev/null 2>&1; then ACTION=update; fi
+  gcloud scheduler jobs "$ACTION" http "$NAME" --location="$REGION" \
+    --schedule="$CRON" --time-zone=America/Chicago \
+    --uri="$URL/send-dashboard" --http-method=POST \
+    --oidc-service-account-email="$SCHEDULER" --oidc-token-audience="$URL" \
+    --attempt-deadline=600s --max-retry-attempts=1 --max-retry-duration=120s
+done
 ```
 
 Let both slots run over at least two days. In Cloud Run logs, compare the ages at `started` and `dry_run_ready`; the difference is report generation time. Check the corresponding Cloud Scheduler logs if no request arrives. A manual “Run now” outside the exact scheduled slot is not a valid timing test.
+
+## Update an existing dry-run deployment
+
+From a fresh checkout of this branch, run `bash scripts/update-dry-run-schedule.sh YOUR_PROJECT_ID`. It verifies that email is disabled, deploys the revised time check, changes the old Scheduler job to morning-only, and creates a separate afternoon job. Do not use this script on a live email deployment.
 
 ## Cut over only after checking timing
 

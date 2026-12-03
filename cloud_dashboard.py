@@ -16,7 +16,7 @@ app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
 
 CENTRAL = ZoneInfo("America/Chicago")
-SLOTS = (9, 16)
+SLOTS = {(9, 0), (14, 30)}
 MAX_LATENESS_SECONDS = 600
 SCHEDULE_HEADER = "X-CloudScheduler-ScheduleTime"
 
@@ -32,9 +32,10 @@ def parse_slot(header):
     if scheduled.tzinfo is None:
         raise ValueError("Missing timezone")
     local = scheduled.astimezone(CENTRAL)
-    if local.hour not in SLOTS or local.minute or local.second or local.microsecond:
+    if (local.hour, local.minute) not in SLOTS or local.second or local.microsecond:
         raise ValueError("Not a dashboard slot")
-    return scheduled, f"{local.date().isoformat()}-{local.hour:02d}"
+    suffix = f"{local.hour:02d}{local.minute:02d}" if local.minute else f"{local.hour:02d}"
+    return scheduled, f"{local.date().isoformat()}-{suffix}"
 
 
 def in_window(scheduled):

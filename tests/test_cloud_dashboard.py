@@ -25,9 +25,13 @@ class DashboardTests(unittest.TestCase):
         return self.client.post("/send-dashboard", headers=self.header)
 
     def test_weekend_am_and_pm_across_daylight_saving(self):
-        for stamp, suffix in (("2026-12-05T15:00:00Z", "09"), ("2026-12-05T22:00:00Z", "16"),
-                              ("2026-07-04T14:00:00Z", "09"), ("2026-07-04T21:00:00Z", "16")):
+        for stamp, suffix in (("2026-12-05T15:00:00Z", "09"), ("2026-12-05T20:30:00Z", "1430"),
+                              ("2026-07-04T14:00:00Z", "09"), ("2026-07-04T19:30:00Z", "1430")):
             self.assertEqual(dashboard.parse_slot(stamp)[1], f"{stamp[:10]}-{suffix}")
+
+    def test_old_afternoon_slot_is_rejected(self):
+        with self.assertRaises(ValueError):
+            dashboard.parse_slot("2026-12-05T22:00:00Z")
 
     def test_missing_or_wrong_time_never_builds_or_sends(self):
         self.assertEqual(self.client.post("/send-dashboard").status_code, 400)
