@@ -1,0 +1,5 @@
+anthropic>=0.46,<1
+Flask>=3.1,<4
+google-cloud-firestore>=2.20,<3
+gunicorn>=23,<27
+requests>=2.32,<3

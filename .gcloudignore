@@ -1,0 +1,13 @@
+.gcloudignore
+.git
+.github
+.gitignore
+__pycache__/
+*.pyc
+.venv/
+venv/
+config.py
+.env
+*.env
+.state-cache/
+daily_send_state.json

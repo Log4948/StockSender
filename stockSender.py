@@ -13,22 +13,19 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 # --- CONFIGURATION ---
-NEWS_API_KEY = "cfd2d5ae591849c1b8d2f2e389112993"
-API_KEY = "d352l4hr01qhorbgbe1gd352l4hr01qhorbgbe20"
+NEWS_API_KEY = os.getenv("NEWS_API_KEY")
+API_KEY = os.getenv("FINNHUB_API_KEY")
 try:
     import config
     EMAIL_ADDRESS     = os.getenv("EMAIL_ADDRESS")     or config.EMAIL_ADDRESS
     EMAIL_PASSWORD    = os.getenv("EMAIL_PASSWORD")    or config.EMAIL_PASSWORD
     TO_EMAIL          = os.getenv("TO_EMAIL")          or config.TO_EMAIL
     ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY") or getattr(config, "ANTHROPIC_API_KEY", None)
-    # SMS gateway address, e.g. "5551234567@tmomail.net" — leave blank to get email-only alerts
-    PHONE_SMS_EMAIL   = os.getenv("PHONE_SMS_EMAIL")   or getattr(config, "PHONE_SMS_EMAIL", None)
 except ImportError:
     EMAIL_ADDRESS     = os.getenv("EMAIL_ADDRESS")
     EMAIL_PASSWORD    = os.getenv("EMAIL_PASSWORD")
     TO_EMAIL          = os.getenv("TO_EMAIL")
     ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
-    PHONE_SMS_EMAIL   = os.getenv("PHONE_SMS_EMAIL")
 
 # --- PORTFOLIO ---
 tickers = {
@@ -168,7 +165,6 @@ price_alerts = [
     {"ticker": "NVDA", "target": 200.00,  "direction": "below", "label": "Nvidia"},
 ]
 
-ALERT_STATE_FILE  = Path("alert_state.json")
 DAILY_SEND_FILE   = Path("daily_send_state.json")
 
 # Second copy of the state files, persisted via the Actions cache. The git commit
@@ -237,7 +233,7 @@ def get_stock_data(ticker, company=None):
         metric_data   = requests.get(url_metric,  timeout=5).json()
         time.sleep(0.3)
     except Exception as e:
-        print(f"Error fetching data for {ticker}: {e}")
+        print(f"Error fetching data for {ticker}: {type(e).__name__}")
         return {
             "Ticker": ticker, "Price": None, "Change": None, "% Change": None,
             "Dividend": dividend_yields.get(company, "-"), "Market Cap": "-",
@@ -306,7 +302,7 @@ def get_focus_news():
                 if headline and link:
                     combined_news.append((headline, link))
         except Exception as e:
-            print(f"NewsAPI fetch failed for {name}: {e}")
+            print(f"NewsAPI fetch failed for {name}: {type(e).__name__}")
         results[name] = deduplicate(combined_news)[:5]
 
     return results
@@ -370,97 +366,6 @@ def get_upcoming_earnings(portfolio_tickers):
 
 
 # --- PRICE ALERTS ---
-def _load_alert_state():
-    state = _read_json(ALERT_STATE_FILE) or {}
-    # Fold in anything the cache copy knows about but the repo copy lost. An alert
-    # recorded in either copy counts as fired, so a failed push can't re-fire it.
-    for day, fired in (_read_json(STATE_CACHE_DIR / ALERT_STATE_FILE.name) or {}).items():
-        state.setdefault(day, {}).update(
-            {k: v for k, v in fired.items() if k not in state[day]}
-        )
-    return state
-
-def _save_alert_state(state):
-    _write_state(ALERT_STATE_FILE, state)
-
-def check_price_alerts():
-    if not price_alerts:
-        return []
-
-    today = datetime.today().strftime("%Y-%m-%d")
-    state = _load_alert_state()
-    today_fired = state.get(today, {})
-
-    triggered = []
-    for cfg in price_alerts:
-        ticker    = cfg["ticker"]
-        alert_key = f"{ticker}_{cfg['target']}_{cfg['direction']}"
-        if alert_key in today_fired:
-            continue
-
-        quote = fetch_quote(ticker)
-        if not quote:
-            continue
-
-        current = quote["Price"]
-        target  = cfg["target"]
-        hit = (
-            (cfg["direction"] == "below" and current <= target) or
-            (cfg["direction"] == "above" and current >= target)
-        )
-
-        if hit:
-            triggered.append({
-                "ticker":    ticker,
-                "label":     cfg.get("label", ticker),
-                "price":     current,
-                "target":    target,
-                "direction": cfg["direction"],
-                "key":       alert_key,
-            })
-            today_fired[alert_key] = {"price": current, "fired_at": datetime.now().isoformat()}
-
-    if triggered:
-        state[today] = today_fired
-        # prune entries older than 7 days
-        cutoff = (datetime.today() - timedelta(days=7)).strftime("%Y-%m-%d")
-        state = {k: v for k, v in state.items() if k >= cutoff}
-        _save_alert_state(state)
-        _send_price_alerts(triggered)
-
-    return triggered
-
-def _send_price_alerts(alerts):
-    recipients = [TO_EMAIL]
-    if PHONE_SMS_EMAIL:
-        recipients.append(PHONE_SMS_EMAIL)
-
-    for alert in alerts:
-        verb = "dropped to" if alert["direction"] == "below" else "hit"
-        subject = f"Price Alert: {alert['label']} ({alert['ticker']}) {verb} ${alert['price']:.2f}"
-        body = (
-            f"{alert['label']} ({alert['ticker']}) {verb} your target.\n\n"
-            f"Current price: ${alert['price']:.2f}\n"
-            f"Your target:   ${alert['target']:.2f}\n\n"
-            f"Checked at {datetime.now().strftime('%I:%M %p ET')}"
-        )
-
-        for recipient in recipients:
-            msg = MIMEMultipart()
-            msg["From"]    = EMAIL_ADDRESS
-            msg["To"]      = recipient
-            msg["Subject"] = subject
-            msg.attach(MIMEText(body, "plain"))
-            try:
-                with smtplib.SMTP("smtp.gmail.com", 587) as server:
-                    server.starttls()
-                    server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
-                    server.send_message(msg)
-                print(f"Alert sent to {recipient}: {subject}")
-            except Exception as e:
-                print(f"Alert send failed ({recipient}): {e}")
-
-
 # --- EMAIL GENERATION ---
 def create_collapsible_news_section(title, news_dict):
     html = f"<h2 style='margin-top:40px;'>{title}</h2>"
@@ -590,7 +495,7 @@ def get_ai_commentary(portfolio_data, market_gainers, market_losers):
         )
         return message.content[0].text
     except Exception as e:
-        print(f"AI commentary failed: {e}")
+        print(f"AI commentary failed: {type(e).__name__}")
         return None
 
 def create_stock_table(title, stock_dict, include_buy_prices=True):
@@ -755,7 +660,7 @@ def send_email(content):
     msg["To"]      = TO_EMAIL
     msg["Subject"] = "Daily Market Dashboard"
     msg.attach(MIMEText(content, "html"))
-    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
         server.starttls()
         server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
         server.send_message(msg)
@@ -774,11 +679,7 @@ def _already_sent_today():
 def _mark_sent_today():
     _write_state(DAILY_SEND_FILE, {"last_sent": datetime.today().strftime("%Y-%m-%d")})
 
-def job():
-    if _already_sent_today():
-        print("Already sent today — skipping duplicate run.")
-        return
-
+def build_dashboard():
     portfolio_data = {c: get_stock_data(t, c) for c, t in tickers.items()}
     watchlist_data = {c: get_stock_data(t, c) for c, t in watchlist.items()}
 
@@ -788,26 +689,22 @@ def job():
     upcoming_earnings         = get_upcoming_earnings(tickers)
     ai_commentary             = get_ai_commentary(portfolio_data, market_gainers, market_losers)
 
-    email_content = create_email_content(
+    return create_email_content(
         portfolio_data, watchlist_data, focus_data,
         market_gainers, market_losers,
         portfolio_news, upcoming_earnings, ai_commentary,
     )
-    send_email(email_content)
+
+def job():
+    # Legacy local entry point; the Cloud Run handler has its own per-slot state.
+    if _already_sent_today():
+        print("Already sent today — skipping duplicate run.")
+        return
+    send_email(build_dashboard())
     _mark_sent_today()
     print("Email sent successfully!")
 
-def alert_job():
-    print(f"Checking price alerts at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    triggered = check_price_alerts()
-    if triggered:
-        print(f"Fired {len(triggered)} alert(s): {[a['label'] for a in triggered]}")
-    else:
-        print("No alerts triggered.")
-
-
 if __name__ == "__main__":
     if "--alerts" in sys.argv:
-        alert_job()
-    else:
-        job()
+        raise SystemExit("Standalone price alerts are disabled.")
+    job()
