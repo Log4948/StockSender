@@ -2,10 +2,9 @@ name: Daily Market Email
 
 on:
   schedule:
-    # GitHub cron is UTC and does not follow DST, so these are correct during
-    # CDT (Mar–Nov) and run an hour early during CST (Nov–Mar).
-    - cron: '0 14 * * 1-5'    # 9:00 AM CT (CDT) / 8:00 AM CT (CST) — primary
-    - cron: '0 15 * * 1-5'    # 10:00 AM CT (CDT) / 9:00 AM CT (CST) — backup
+    - cron: '43 8 * * 1-5'    # 8:43 a.m. Chicago time — primary
+      timezone: 'America/Chicago'
+    - cron: '0 15 * * 1-5'    # Existing backup: 9 a.m. CST / 10 a.m. CDT
   workflow_dispatch:            # manual trigger from GitHub UI
 
 jobs:
