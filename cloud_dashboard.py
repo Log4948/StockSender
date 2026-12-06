@@ -26,14 +26,21 @@ def utc_now():
 
 
 def parse_slot(header):
-    if not header:
-        raise ValueError("Missing schedule time")
-    scheduled = datetime.fromisoformat(header.replace("Z", "+00:00"))
+    if not header or not header.strip():
+        raise ValueError("missing_schedule_header")
+    try:
+        scheduled = datetime.fromisoformat(header.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("malformed_schedule_header") from None
     if scheduled.tzinfo is None:
-        raise ValueError("Missing timezone")
+        raise ValueError("missing_schedule_timezone")
     local = scheduled.astimezone(CENTRAL)
-    if (local.hour, local.minute) not in SLOTS or local.second or local.microsecond:
-        raise ValueError("Not a dashboard slot")
+    if (local.hour, local.minute) not in SLOTS:
+        # Only log parsed time data, never the raw request header.
+        raise ValueError(f"unexpected_chicago_slot:{local.isoformat()}")
+    # Cron is minute-based. Normalize seconds within the expected minute so
+    # they cannot extend the freshness cutoff or create a new dispatch slot.
+    scheduled = scheduled.astimezone(timezone.utc).replace(second=0, microsecond=0)
     suffix = f"{local.hour:02d}{local.minute:02d}" if local.minute else f"{local.hour:02d}"
     return scheduled, f"{local.date().isoformat()}-{suffix}"
 
@@ -65,7 +72,8 @@ def send_dashboard():
     # Cloud Run IAM accepts only the Scheduler service account in production.
     try:
         scheduled, slot_id = parse_slot(request.headers.get(SCHEDULE_HEADER))
-    except ValueError:
+    except ValueError as exc:
+        app.logger.warning("dashboard outcome=invalid_schedule reason=%s", exc)
         return {"status": "invalid_schedule"}, 400
 
     def status(outcome, phase=None, level="info"):

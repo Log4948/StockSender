@@ -29,6 +29,32 @@ class DashboardTests(unittest.TestCase):
                               ("2026-07-04T14:00:00Z", "09"), ("2026-07-04T19:30:00Z", "1430")):
             self.assertEqual(dashboard.parse_slot(stamp)[1], f"{stamp[:10]}-{suffix}")
 
+    def test_subminute_schedule_is_normalized_without_extending_cutoff(self):
+        for stamp, expected in (("2026-12-05T15:00:15.123456Z", "09"),
+                                ("2026-12-05T14:30:59.9-06:00", "1430")):
+            at, slot = dashboard.parse_slot(stamp)
+            self.assertEqual((at.second, at.microsecond), (0, 0))
+            self.assertEqual(slot, f"2026-12-05-{expected}")
+        self.header[dashboard.SCHEDULE_HEADER] = "2026-12-05T15:00:59Z"
+        self.now = datetime(2026, 12, 5, 15, 10, tzinfo=timezone.utc)
+        self.assertEqual(self.post().json["status"], "skipped_outside_window")
+        self.build.assert_not_called()
+
+    def test_invalid_schedule_logs_reason_without_raw_header(self):
+        cases = ((None, "missing_schedule_header"),
+                 ("DO-NOT-LOG-ME", "malformed_schedule_header"),
+                 ("2026-12-05T15:00:00", "missing_schedule_timezone"),
+                 ("2026-12-05T15:01:00Z", "unexpected_chicago_slot:2026-12-05T09:01:00-06:00"))
+        for stamp, reason in cases:
+            headers = {} if stamp is None else {dashboard.SCHEDULE_HEADER: stamp}
+            with self.assertLogs(dashboard.app.logger, level="WARNING") as logs:
+                response = self.client.post("/send-dashboard", headers=headers)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn(f"reason={reason}", logs.output[0])
+            self.assertNotIn("DO-NOT-LOG-ME", logs.output[0])
+        self.build.assert_not_called()
+        self.send.assert_not_called()
+
     def test_old_afternoon_slot_is_rejected(self):
         with self.assertRaises(ValueError):
             dashboard.parse_slot("2026-12-05T22:00:00Z")
